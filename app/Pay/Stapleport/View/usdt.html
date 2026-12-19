@@ -1,0 +1,1 @@
+#{if isset($smarty.get.collect_status)}#{\App\Pay\Stapleport\Impl\Gateway::status($order,$option)}#{else}#{include file="Stapleport/View/checkout.html"}#{/if}
