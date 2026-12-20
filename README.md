@@ -56,3 +56,5 @@ npm run build
 PHP 测试临时复制本插件，调用宿主插件发现、支付工厂、Smarty 页面、回调控制器和订单服务。SQLite 内存库替代生产库，网络响应、WAF、架构迁移和发货动作使用替身。测试不访问链、不发货。该验证不涵盖应用商店安装、生产 MySQL 并发、真实主网付款或实际发货。宿主旧依赖在新版 PHP 上会报弃用提示，上面的参数仅对本次测试隐藏这类提示。
 
 插件许可见 `LICENSE`，收银页依赖许可见 `app/Pay/Stapleport/THIRD_PARTY.txt`。
+
+安装或测试付款遇到问题？在 [Discord 客服频道](https://discord.gg/R2mCNM9GgT) 使用 `/ask` 提问。请勿公开密钥、付款链接或客户信息。
