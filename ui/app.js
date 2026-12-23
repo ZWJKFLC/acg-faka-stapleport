@@ -23,7 +23,7 @@ function remaining() {
 }
 function draw() {
   const test = !a || isTest(a)
-  const active = !!a && state==='pending' && !submitted
+  const active = !!a && state==='pending' && !submitted && !busy
   document.documentElement.lang=zh?'zh':'en'
   put('language',zh?'English':'中文')
   put('network',!a?'Collect':test?'Stapleport Testnet · 78756':'BNB Smart Chain Mainnet · 56')
@@ -60,7 +60,7 @@ function draw() {
   put('badge',paid?'✓':'!')
   put('result',labels[state])
   put('detail',test?t('No fulfillment. Test coins have no monetary value.','未触发发货，测试币没有实际价值。'):paid?t('Return to the shop to check delivery.','返回商户查看发货状态。'):t('Contact the shop before taking any further action.','请先联系商户核对。'))
-  put('message',issue)
+  put('message',issue || (active && !navigator.locks?.request ? t('Use only one tab to pay.','请只保留一个付款标签页。') : ''))
   for (const b of document.querySelectorAll('button:not(#language)')) b.disabled=busy || state==='loading'
   remaining()
 }
@@ -121,11 +121,32 @@ async function preflight() {
   assert(fresh==='pending' && !submitted && !localStorage.getItem(lock()) && Date.now()+15000<a.expiresAt)
   state='pending'
 }
-async function protect() {
-  await preflight()
-  localStorage.setItem(lock(),'waiting')
-  submitted=true
-  draw()
+async function transfer(name) {
+  const key=lock()
+  const marker='waiting:'+crypto.randomUUID()
+  let requested=false
+  function mark(){
+    assert(state==='pending' && !submitted && !localStorage.getItem(key) && Date.now()+15000<a.expiresAt)
+    localStorage.setItem(key,marker)
+    submitted=true
+    requested=true
+  }
+  try {
+    assert(!localStorage.getItem(key))
+    const hash=await (name==='auto'?automatic(a,preflight,mark):send(a,window.ethereum,account,preflight,mark))
+    localStorage.setItem(key,hash)
+    link('receipt',hash)
+  } catch (error) {
+    if (requested && error?.code===4001 && name==='send' && !error.transactionHash && !error.hash && localStorage.getItem(key)===marker) {
+      localStorage.removeItem(key)
+      submitted=false
+    }
+    if (!submitted && state==='pending') {
+      state='unavailable'
+      state=await check()
+    }
+    throw error
+  }
 }
 function action(id,fn) {
   $(id).onclick=async()=>{
@@ -135,10 +156,6 @@ function action(id,fn) {
     draw()
     try { await fn(); issue='' }
     catch(e) {
-      if (e.code===4001 && id==='send' && submitted && localStorage.getItem(lock())==='waiting') {
-        localStorage.removeItem(lock())
-        submitted=false
-      }
       issue=submitted?t('Check the transaction before retrying.','请先核对交易，勿重复支付。'):
         id==='connect'?t('Open in an EVM wallet browser and approve connection.','请使用支持 EVM 的钱包浏览器并授权连接。'):
         t('Could not complete. Check wallet, address, network or faucet limits.','未能完成，请核对钱包、地址、网络或水龙头限额。')
@@ -159,17 +176,26 @@ action('copy',async()=>{
   setTimeout(draw,1800)
 })
 for (const name of ['auto','send']) action(name,async()=>{
-  const tx=await (name==='auto'?automatic(a,protect):send(a,window.ethereum,account,protect))
-  localStorage.setItem(lock(),tx)
-  link('receipt',tx)
+  if (!navigator.locks?.request) return transfer(name)
+  await navigator.locks.request(lock(),{ifAvailable:true},async granted=>{
+    if (!granted) state='unavailable'
+    assert(granted)
+    await transfer(name)
+  })
 })
 window.addEventListener('pagehide',()=>{state='unavailable';draw()})
 window.addEventListener('pageshow',e=>{if (e.persisted) poll()})
 window.addEventListener('storage',e=>{
-  if (a && e.key===lock() && e.newValue) {
+  if (!a || e.key!==lock()) return
+  if (e.newValue) {
     submitted=true
-    draw()
+    link('receipt',e.newValue)
+  } else if (e.oldValue?.startsWith('waiting:') && !localStorage.getItem(lock())) {
+    submitted=false
+    if (state==='pending') state='unavailable'
+    poll()
   }
+  draw()
 })
 async function init(){
   draw()

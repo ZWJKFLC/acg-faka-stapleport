@@ -38,7 +38,7 @@ export async function claim(a, address) {
   assert(validHash(r.txHash))
   return r.txHash
 }
-export async function automatic(a, protect) {
+export async function automatic(a, preflight, mark) {
   validate(a)
   assert(isTest(a))
   const value = parseUnits(a.amount)
@@ -62,12 +62,14 @@ export async function automatic(a, protect) {
   const tx = Transaction.from({type:0,chainId:78756,nonce:0,to:a.address,value,gasLimit,gasPrice})
   tx.signature = key.sign(tx.unsignedHash)
   await chain()
-  await protect()
-  const sent = await rpc('eth_sendRawTransaction',tx.serialized)
+  const payload = tx.serialized
+  await preflight()
+  mark()
+  const sent = await rpc('eth_sendRawTransaction',payload)
   assert(sent === tx.hash)
   return sent
 }
-export async function send(a, wallet, from, protect) {
+export async function send(a, wallet, from, preflight, mark) {
   validate(a)
   const chainId = toQuantity(a.chainId)
   const test = isTest(a)
@@ -87,9 +89,10 @@ export async function send(a, wallet, from, protect) {
   const tx = test ? {from,to:a.address,value:toQuantity(value)} :
     {from,to:bscToken,value:'0x0',data:contracts.encodeFunctionData('transfer',[a.address,value])}
   assert(getAddress((await call('eth_accounts'))[0]) === from)
-  await protect()
+  await preflight()
   assert(getAddress((await call('eth_accounts'))[0]) === from)
   assert(await call('eth_chainId') === chainId)
+  mark()
   const hash = await call('eth_sendTransaction',[tx])
   assert(validHash(hash))
   return hash

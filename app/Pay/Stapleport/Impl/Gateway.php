@@ -54,7 +54,7 @@ final class Gateway
         return compact('terms', 'quote', 'nonce', 'invoice');
     }
 
-    private static function bind(Order $order, array $saved, bool $received = false): bool
+    private static function bind(Order $order, array $saved, bool $received = false, ?string $outcome = null): bool
     {
         for ($attempt = 0; $attempt < 2; ++$attempt) {
             $row = OrderOption::query()->where('order_id', $order->id)->firstOrFail();
@@ -67,6 +67,10 @@ final class Gateway
             $observed = $received || !empty($current['observed']);
             $data['stapleport']['payId'] = $order->pay_id;
             $data['stapleport']['observed'] = $observed;
+            if ($outcome !== null) {
+                $outcome = $outcome === 'expired' && $observed ? 'review' : $outcome;
+                $data['stapleport']['expiryCheck'] = ['at' => time(), 'state' => $outcome];
+            }
             if ($current === $data['stapleport'] || OrderOption::query()->whereKey($row->id)->where('option', $row->option)
                 ->update(['option' => json_encode($data, JSON_THROW_ON_ERROR)]) === 1) {
                 return $observed;
@@ -125,6 +129,24 @@ final class Gateway
                 'token' => $test ? '0x0000000000000000000000000000000000000000' : '0x55d398326f99059fF775485246999027B3197955'
             ]
         ];
+    }
+
+    public static function reconcile(Order $order, array $option): string
+    {
+        $saved = $option['stapleport'] ?? [];
+        self::ensure($order->status === 0 && $order->pay?->handle === 'Stapleport' && $order->pay->code === 'usdt'
+            && ($saved['terms']['test'] ?? null) === false && ($saved['invoice']['expires'] ?? PHP_INT_MAX) <= time());
+        try {
+            $state = self::check($order, $option, [])['state'];
+            self::ensure(in_array($state, ['expired', 'review'], true));
+        } catch (\Throwable $error) {
+            self::bind($order, $saved, false, 'unavailable');
+            throw $error;
+        }
+        if (self::bind($order, $saved, false, $state)) {
+            return 'review';
+        }
+        return $state;
     }
 
     public static function status(Order $order, ?array $option): string

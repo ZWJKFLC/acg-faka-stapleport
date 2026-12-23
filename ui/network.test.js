@@ -29,7 +29,7 @@ function provider(){
 }
 test('add missing SP network, switch and send exact native value',async()=>{
   const w=provider()
-  assert.equal(await send(sp,w,from,()=>w.protected=true),hash)
+  assert.equal(await send(sp,w,from,()=>{},()=>w.protected=true),hash)
   assert.equal(w.chain,'0x133a4')
   assert.deepEqual(w.metadata,{chainId:'0x133a4',chainName:'Stapleport Testnet',
     nativeCurrency:{name:'Stapleport USD',symbol:'USDSP',decimals:18},
@@ -38,7 +38,7 @@ test('add missing SP network, switch and send exact native value',async()=>{
 })
 test('refuse a chain change during checkout',async()=>{
   const w=provider()
-  await assert.rejects(send(sp,w,from,()=>{w.protected=true;w.chain='0x38'}),/Verification failed/)
+  await assert.rejects(send(sp,w,from,()=>{w.protected=true;w.chain='0x38'},()=>assert.fail('marked without sending')),/Verification failed/)
   assert.equal(w.tx,undefined)
 })
 test('refuse an account change during verification',async()=>{
@@ -47,13 +47,13 @@ test('refuse an account change during verification',async()=>{
   await assert.rejects(send(sp,w,from,()=>{
     w.protected=true
     w.request=async args=>args.method==='eth_accounts'?['0x'+'3'.repeat(40)]:request(args)
-  }),/Verification failed/)
+  },()=>assert.fail('marked without sending')),/Verification failed/)
   assert.equal(w.tx,undefined)
 })
 test('BSC uses a fixed token transfer with no native value',async()=>{
   const w=provider()
   w.chain='0x1'
-  await send(bsc,w,from,()=>w.protected=true)
+  await send(bsc,w,from,()=>{},()=>w.protected=true)
   assert.deepEqual(w.metadata,{chainId:'0x38',chainName:'BNB Smart Chain Mainnet',
     nativeCurrency:{name:'BNB Chain Native Token',symbol:'BNB',decimals:18},
     rpcUrls:['https://bsc-dataseed1.bnbchain.org'],blockExplorerUrls:['https://bscscan.com']})

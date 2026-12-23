@@ -5,7 +5,7 @@ use App\Consts\Pay;
 
 return [
     'name' => 'Stapleport Collect',
-    'version' => '0.2.1',
+    'version' => '0.2.2',
     'author' => 'Stapleport',
     'website' => 'https://collect.stapleport.com/',
     'description' => '商品订单按人民币报价。测试链不发货。正式 BSC 收款请配置定时补查。',
