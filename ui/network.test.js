@@ -41,6 +41,15 @@ test('refuse a chain change during checkout',async()=>{
   await assert.rejects(send(sp,w,from,()=>{w.protected=true;w.chain='0x38'}),/Verification failed/)
   assert.equal(w.tx,undefined)
 })
+test('refuse an account change during verification',async()=>{
+  const w=provider()
+  const request=w.request.bind(w)
+  await assert.rejects(send(sp,w,from,()=>{
+    w.protected=true
+    w.request=async args=>args.method==='eth_accounts'?['0x'+'3'.repeat(40)]:request(args)
+  }),/Verification failed/)
+  assert.equal(w.tx,undefined)
+})
 test('BSC uses a fixed token transfer with no native value',async()=>{
   const w=provider()
   w.chain='0x1'

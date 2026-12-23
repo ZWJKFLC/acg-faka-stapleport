@@ -145,6 +145,24 @@ foreach ([1, 2] as $id) {
     check(str_contains(view($trade, false), 'Stapleport'), 'HTML template');
     check(state($trade) === 'pending', 'pending');
     check(!callback($trade), 'unpaid');
+    Remote::$mutate = static fn() => DB::table('order')->where('id', $id)->update(['gateway_amount'=>'7.77']);
+    check(state($trade) === 'unavailable', 'amount changed while checking');
+    Remote::$mutate = null;
+    DB::table('order')->where('id', $id)->update(['gateway_amount'=>'6.66', 'pay_id'=>3-$id]);
+    check(state($trade) === 'unavailable', 'changed channel');
+    DB::table('order')->where('id', $id)->update(['pay_id'=>$id]);
+    $rotated = ['network' => $id === 1 ? 'bsc' : 'sp-testnet', 'treasury' => '0x' . str_repeat('5', 40)];
+    DB::table('pay_config')->where('id', $id)->update(['config'=>json_encode($rotated)]);
+    \App\Util\PayProfile::flush('Stapleport', $id);
+    check(state($trade) === 'unavailable', 'rotated config hides address');
+    Remote::$failApi = $id === 1;
+    Remote::$failRpc = $id === 2;
+    Remote::$live = Remote::$received = '1';
+    check(state($trade) === 'unavailable', 'partial response failure');
+    Remote::$failApi = Remote::$failRpc = false;
+    Remote::$live = Remote::$received = '0';
+    $page = json_decode(view($trade), true, 8, JSON_THROW_ON_ERROR);
+    check($page['state'] === 'confirming' && $page['invoice']['address'] === null, 'partial survives zero');
     Remote::$live = Remote::$received = $full;
     if (Remote::$test) {
         check(state($trade) === 'test_paid', 'test payment');

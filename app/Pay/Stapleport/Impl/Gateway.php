@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Pay\Stapleport\Impl;
 
 use App\Model\Order;
+use App\Model\OrderOption;
 use App\Util\PayProfile;
 use UnexpectedValueException;
 
@@ -53,13 +54,37 @@ final class Gateway
         return compact('terms', 'quote', 'nonce', 'invoice');
     }
 
+    private static function bind(Order $order, array $saved, bool $received = false): bool
+    {
+        for ($attempt = 0; $attempt < 2; ++$attempt) {
+            $row = OrderOption::query()->where('order_id', $order->id)->firstOrFail();
+            $data = json_decode($row->option, true, 32, JSON_THROW_ON_ERROR);
+            $current = $data['stapleport'] ?? [];
+            foreach (['nonce', 'terms', 'quote', 'invoice'] as $field) {
+                self::ensure(($current[$field] ?? null) === $saved[$field]);
+            }
+            self::ensure(($current['payId'] ?? $order->pay_id) === $order->pay_id);
+            $observed = $received || !empty($current['observed']);
+            $data['stapleport']['payId'] = $order->pay_id;
+            $data['stapleport']['observed'] = $observed;
+            if ($current === $data['stapleport'] || OrderOption::query()->whereKey($row->id)->where('option', $row->option)
+                ->update(['option' => json_encode($data, JSON_THROW_ON_ERROR)]) === 1) {
+                return $observed;
+            }
+        }
+        throw new UnexpectedValueException('Order changed');
+    }
+
     public static function check(Order $order, array $option, array $config): array
     {
         self::ensure($order->pay?->handle === 'Stapleport' && $order->gateway_amount !== null
             && in_array($order->status, [0, 1], true));
-        $terms = self::terms($order->trade_no, $order->gateway_amount, $order->pay->code, $config);
         $saved = $option['stapleport'] ?? [];
-        self::ensure(($saved['terms'] ?? null) === $terms);
+        self::ensure(isset($saved['terms']['treasury'], $saved['terms']['test']));
+        $terms = self::terms($order->trade_no, $order->gateway_amount, $order->pay->code, [
+            'treasury' => $saved['terms']['treasury'], 'network' => $saved['terms']['test'] ? 'sp-testnet' : 'bsc'
+        ]);
+        self::ensure($saved['terms'] === $terms && ($saved['payId'] ?? $order->pay_id) === $order->pay_id);
         $test = $terms['test'];
         $quote = $saved['quote'];
         $i = $saved['invoice'];
@@ -69,7 +94,7 @@ final class Gateway
             self::ensure(!$test);
             $state = 'paid';
         } else {
-            $state = match ((new Collect($test))->check($i)) {
+            $state = match ((new Collect($test))->check($i, static fn() => self::bind($order, $saved, true))) {
                 'simulated' => $test ? 'test_paid' : 'review',
                 'paid' => $test ? 'review' : 'ready',
                 'pending' => 'pending',
@@ -77,11 +102,25 @@ final class Gateway
                 'expired' => 'expired',
                 default => 'review'
             };
+            $fresh = Order::with('pay')->findOrFail($order->id);
+            self::ensure($fresh->status === 0 && $fresh->trade_no === $order->trade_no
+                && $fresh->pay_id === $order->pay_id && $fresh->gateway_amount === $order->gateway_amount
+                && $fresh->pay?->handle === 'Stapleport' && $fresh->pay->code === $order->pay->code);
+            $observed = self::bind($fresh, $saved);
+            if ($observed && in_array($state, ['pending', 'expired'], true)) {
+                $state = $state === 'pending' ? 'confirming' : 'review';
+            }
+            if ($state === 'pending') {
+                PayProfile::flush('Stapleport', $fresh->pay->pay_config_id);
+                self::ensure(($fresh->pay->commodity ?? 1) === 1 && ($fresh->pay->archived ?? 0) === 0
+                    && self::terms($fresh->trade_no, $fresh->gateway_amount, $fresh->pay->code, $config) === $terms
+                    && self::terms($fresh->trade_no, $fresh->gateway_amount, $fresh->pay->code, PayProfile::config($fresh->pay)) === $terms);
+            }
         }
         return [
             'state' => $state, 'rate' => $quote['label'],
             'invoice' => [
-                'id' => $i['id'], 'amount' => $i['amount'], 'address' => $i['wallet'], 'chainId' => $i['chain'],
+                'id' => $i['id'], 'amount' => $i['amount'], 'address' => $state === 'pending' ? $i['wallet'] : null, 'chainId' => $i['chain'],
                 'expiresAt' => $i['expires'] * 1000, 'symbol' => $test ? 'USDSP' : 'USDT',
                 'token' => $test ? '0x0000000000000000000000000000000000000000' : '0x55d398326f99059fF775485246999027B3197955'
             ]

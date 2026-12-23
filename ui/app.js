@@ -65,6 +65,10 @@ function draw() {
   remaining()
 }
 async function mount(invoice) {
+  if (invoice.address===null) {
+    a=invoice
+    return
+  }
   validate(invoice)
   const src=await QRCode.toDataURL(invoice.address,{margin:4,width:296})
   a=invoice
@@ -79,9 +83,13 @@ async function check() {
   assert(trade)
   const data=await request('/user/pay/order.'+trade+'.1?collect_status=1')
   assert(['pending','confirming','ready','paid','test_paid','review','expired'].includes(data.state))
+  const pending=data.state==='pending'
+  assert(pending ? !!data.invoice.address : data.invoice.address===null)
   if (!a) await mount(data.invoice)
   rate=data.rate.replace(/ · (\d{4}-\d{2}-\d{2})$/, '\n$1')
-  assert(JSON.stringify(a)===JSON.stringify(data.invoice))
+  assert(JSON.stringify({...a,address:pending?a.address:null})===JSON.stringify(data.invoice))
+  if (!pending) a.address=null
+  if (pending && localStorage.getItem(lock())) submitted=true
   if (data.state==='ready') {
     assert(!isTest(a))
     const r=await fetch('/user/api/order/callback.'+trade, {
@@ -105,17 +113,23 @@ async function poll() {
   catch {state='unavailable'}
   finally {polling=false; draw()}
 }
+async function preflight() {
+  state='unavailable'
+  draw()
+  const fresh=await check()
+  if (fresh!=='pending') state=fresh
+  assert(fresh==='pending' && !submitted && !localStorage.getItem(lock()) && Date.now()+15000<a.expiresAt)
+  state='pending'
+}
 async function protect() {
-  assert(!submitted && !localStorage.getItem(lock()))
-  state=await check()
-  assert(state==='pending' && Date.now()+15000<a.expiresAt && !localStorage.getItem(lock()))
+  await preflight()
   localStorage.setItem(lock(),'waiting')
   submitted=true
   draw()
 }
 function action(id,fn) {
   $(id).onclick=async()=>{
-    if (busy) return
+    if (busy || polling || state!=='pending' || submitted) return
     busy=true
     issue=t('Working…','处理中…')
     draw()
@@ -139,6 +153,7 @@ action('connect',async()=>{
 })
 action('claim',async()=>link('funded',await claim(a,$('target').value.trim())))
 action('copy',async()=>{
+  await preflight()
   await navigator.clipboard.writeText(a.address)
   setTimeout(()=>put('copy',t('Copied','已复制')),0)
   setTimeout(draw,1800)
@@ -147,6 +162,14 @@ for (const name of ['auto','send']) action(name,async()=>{
   const tx=await (name==='auto'?automatic(a,protect):send(a,window.ethereum,account,protect))
   localStorage.setItem(lock(),tx)
   link('receipt',tx)
+})
+window.addEventListener('pagehide',()=>{state='unavailable';draw()})
+window.addEventListener('pageshow',e=>{if (e.persisted) poll()})
+window.addEventListener('storage',e=>{
+  if (a && e.key===lock() && e.newValue) {
+    submitted=true
+    draw()
+  }
 })
 async function init(){
   draw()

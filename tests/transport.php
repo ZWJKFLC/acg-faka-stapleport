@@ -14,6 +14,9 @@ final class Remote
     public static string $live = '0';
     public static array $callbacks = [];
     public static bool $stale = false;
+    public static bool $failApi = false;
+    public static bool $failRpc = false;
+    public static ?\Closure $mutate = null;
 
     public static function json(string $url, array $opts): string
     {
@@ -33,6 +36,7 @@ final class Remote
         $hash = '0x' . str_repeat('4', 64);
         $api = 'https://api.stapleport.com/v1/';
         if ($url === $api . 'chains?project=imputations') {
+            if (self::$failApi) throw new \RuntimeException('API unavailable');
             return json_encode(['success' => true, 'chains' => [[
                 'chain_id' => $chain, 'source' => 'builtin', 'status' => 'active', 'contracts' => ['Imputations' => $hub]
             ]]]);
@@ -49,11 +53,14 @@ final class Remote
             return json_encode(['success' => true, 'order' => self::$order]);
         }
         if ($url === $api . 'orders/order123') {
+            if (self::$mutate) (self::$mutate)();
+            if (self::$failApi) throw new \RuntimeException('API unavailable');
             return json_encode(['success' => true, 'order' => self::$change + ['live_received' => self::$live] + self::$order]);
         }
         if ($url !== (self::$test ? 'https://rpc-test.stapleport.com' : 'https://bsc-dataseed.bnbchain.org')) {
             throw new \LogicException('Unexpected endpoint');
         }
+        if (self::$failRpc) throw new \RuntimeException('RPC unavailable');
         $word = static fn($s) => str_pad($s, 64, '0', STR_PAD_LEFT);
         $received = dechex((int)self::$received);
         $output = '0x' . implode('', array_map($word, [
